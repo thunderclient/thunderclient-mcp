@@ -27,13 +27,24 @@ not supported by the available tools, inform the user and direct them to the Thu
 | getDetails | Retrieve full details of any item by ID |
 | listEnvironments | List environment names and active status |
 | createCollection | Create a new collection, optionally with a folder |
-| createFolder | Add a folder to a collection |
+| createFolder | Add a folder to a collection at any depth |
 | createRequest | Import a request from a curl command |
 | updateRequest | Update name, URL, method, headers, body, auth, or tests |
 | updateCollectionSettings | Set collection or folder options, baseUrl, or rename |
 | runRequest | Execute a single request |
 | runCollection | Run a collection or folder |
 | deleteRequest | Delete a request from a collection or the Activity tab |
+
+## Creating Nested Folders
+
+\`createFolder\` can create a folder at any depth. Omit parent fields for a folder at the
+collection root. For a nested folder, prefer \`parentFolderId\` from \`listCollections\` because
+IDs remain correct when the same folder name occurs in separate branches. Alternatively, pass
+\`parentFolderPath\` as an ordered array of folder names, for example
+\`["API", "Authentication", "Login"]\`.
+
+\`parentFolderName\` is retained for existing integrations, but a repeated name is ambiguous.
+Use an ID or a path in that case. The result includes the new folder ID and its complete path.
 
 ## URL and baseUrl Convention
 
