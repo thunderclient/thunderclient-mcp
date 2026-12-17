@@ -8,6 +8,13 @@ The Thunder Client MCP server is **open source** and lets your AI assistant crea
 
 Compatible with **Claude Code**, **Codex**, **GitHub Copilot**, **Cursor**, **Windsurf**, and any MCP-compatible AI tool.
 
+## Nested folders
+
+`createFolder` supports folders at any depth. Supply `parentFolderId` from `listCollections`
+for the most reliable placement, or provide `parentFolderPath` as an ordered array such as
+`["API", "Authentication", "Login"]`. The existing `parentFolderName` option remains
+available when the parent name is unique within its collection.
+
 ## Documentation
 
 For requirements, installation, and setup instructions, see the [Thunder Client MCP documentation](https://docs.thunderclient.com/mcp).

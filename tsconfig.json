@@ -12,5 +12,6 @@
     "strict": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
-  }
+  },
+  "exclude": ["dist", "test"]
 }

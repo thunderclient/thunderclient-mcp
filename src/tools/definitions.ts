@@ -152,7 +152,7 @@ export const toolDefinitions = {
 
     thunder_create_folder: defineTool({
         name: "createFolder",
-        description: "Creates a folder inside an existing Thunder Client collection. Supports one level of nesting — provide parentFolderName to create a subfolder inside an existing top-level folder. Use listCollections to confirm collection and parent folder names before calling.",
+        description: "Creates a folder inside an existing Thunder Client collection at any depth. Omit all parent fields for a top-level folder. For nested folders, prefer parentFolderId from listCollections; use parentFolderPath for a readable, unambiguous route through the collection. parentFolderName remains supported for existing calls but is rejected when that name occurs in multiple branches.",
         schema: z.object({
             projectDir: z.string().min(1, "projectDir is required")
                 .describe(projectDirDesc),
@@ -160,8 +160,12 @@ export const toolDefinitions = {
                 .describe("Name of the collection to create the folder in. Must match an existing collection name (case-insensitive)."),
             folderName: z.string().min(1, "folderName is required")
                 .describe("Name of the new folder. Example: 'Users'"),
-            parentFolderName: z.string().optional()
-                .describe("Name of an existing top-level folder to nest the new folder inside. Omit to create a top-level folder. Example: 'Users' to create 'Users > Admin'."),
+            parentFolderName: z.string().min(1).optional()
+                .describe("Name of one existing parent folder. Kept for backward compatibility. Use only when its name is unique in the collection; otherwise use parentFolderId or parentFolderPath. Omit all parent fields to create a top-level folder."),
+            parentFolderId: z.string().min(1).optional()
+                .describe("ID of the parent folder at any depth. Preferred for nested folders because it is unambiguous. Obtain it from listCollections. Do not combine with parentFolderName or parentFolderPath."),
+            parentFolderPath: z.array(z.string().min(1)).min(1).optional()
+                .describe("Ordered names from the collection root to the parent folder. Example: ['API', 'Authentication', 'Login']. Use this when a folder ID is unavailable. Do not combine with parentFolderId or parentFolderName."),
         }),
         handler: async (client, args) => client.createFolder({ ...args, projectDir: args.projectDir! }),
     }),

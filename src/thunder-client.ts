@@ -3,6 +3,8 @@ import { promisify } from "util";
 import * as fs from "fs";
 import * as path from "path";
 import pkg from '../package.json' with { type: 'json' };
+import { appendFolderToCollection } from "./utils/collection-storage.js";
+import { buildFolderPath, resolveParentFolder } from "./utils/folder-tree.js";
 const version = pkg.version;
 
 const execAsync = promisify(exec);
@@ -121,6 +123,20 @@ export class ThunderClient {
         return { success: false, error: stderr.trim() || "No JSON output from CLI" };
     }
 
+    private async getDataPath(projectDir: string): Promise<string> {
+        const debug = await this.execCommand("tc --debug", projectDir);
+        const output = [debug.result, debug.error].filter(Boolean).join("\n");
+        const match = output.match(/^Data loaded from the path -\s*(.+)$/m);
+        if (!match) {
+            throw new Error(debug.error || "Thunder Client CLI did not report its data path.");
+        }
+        const dataPath = match[1].trim();
+        if (!fs.existsSync(dataPath)) {
+            throw new Error(`Thunder Client data path does not exist: ${dataPath}`);
+        }
+        return dataPath;
+    }
+
     // Returns flat list of all collections, folders, requests with ids and names
     async getList(projectDir: string, includeActivity = false): Promise<{ success: boolean; error?: string; result?: any[]; summary?: { colId: string; name: string; folders: number; requests: number }[]; total?: number; collections?: number; folders?: number; requests?: number; activityRequests?: number }> {
         const dirError = this.checkProjectDir(projectDir);
@@ -224,20 +240,79 @@ export class ThunderClient {
         collectionName,
         folderName,
         parentFolderName,
+        parentFolderId,
+        parentFolderPath,
     }: {
         projectDir: string;
         collectionName: string;
         folderName: string;
         parentFolderName?: string;
+        parentFolderId?: string;
+        parentFolderPath?: string[];
     }): Promise<{ success: boolean; error?: string; folderId?: string; folderName?: string; collectionName?: string; path?: string }> {
         const dirError = this.checkProjectDir(projectDir);
         if (dirError) return dirError;
-        const result = await this.mcpCmd({ cmd: "create-folder", colName: collectionName, folderName, parentFolderName }, projectDir);
-        if (result?.success) {
-            const folderPath = parentFolderName ? `${collectionName} > ${parentFolderName} > ${folderName}` : `${collectionName} > ${folderName}`;
-            return { ...result, collectionName, path: folderPath };
+
+        const parentSelectors = [parentFolderName, parentFolderId, parentFolderPath].filter(value => value !== undefined);
+        if (parentSelectors.length === 0) {
+            const result = await this.mcpCmd({ cmd: "create-folder", colName: collectionName, folderName }, projectDir);
+            if (result?.success) {
+                return { ...result, collectionName, path: `${collectionName} > ${folderName}` };
+            }
+            return result;
         }
-        return result;
+        if (parentSelectors.length > 1) {
+            return { success: false, error: "Provide exactly one of parentFolderId, parentFolderPath, or parentFolderName." };
+        }
+
+        const listed = await this.getList(projectDir);
+        if (!listed.success || !listed.result) return listed;
+        const collection = listed.result.find((item: any) => item.type === "collection" && item.name.toLowerCase() === collectionName.toLowerCase());
+        if (!collection) {
+            return { success: false, error: `Collection '${collectionName}' was not found.` };
+        }
+        const folders = listed.result.filter((item: any) => item.type === "folder" && item.colId === collection._id);
+
+        let parentFolder: any;
+        try {
+            parentFolder = resolveParentFolder(folders, { parentFolderId, parentFolderPath, parentFolderName });
+        } catch (error) {
+            return { success: false, error: error instanceof Error ? error.message : "Unable to resolve the parent folder." };
+        }
+
+        // Keep the established CLI path for a named top-level parent. Deeper folders and
+        // explicit IDs or paths are persisted using the same collection JSON tree that the CLI reads.
+        if (parentFolderName && !parentFolderId && !parentFolderPath && (parentFolder.containerId ?? "") === "") {
+            const result = await this.mcpCmd({ cmd: "create-folder", colName: collectionName, folderName, parentFolderName }, projectDir);
+            if (result?.success) {
+                return { ...result, collectionName, path: `${collectionName} > ${parentFolderName} > ${folderName}` };
+            }
+            return result;
+        }
+
+        try {
+            const dataPath = await this.getDataPath(projectDir);
+            const folder = await appendFolderToCollection({
+                dataPath,
+                collectionId: collection._id,
+                folderName,
+                parentFolderId: parentFolder._id,
+            });
+            const verification = await this.mcpCmd({ cmd: "list", includeActivity: false }, projectDir);
+            const persisted = verification?.result?.find((item: any) => item.type === "folder" && item._id === folder._id);
+            if (!persisted || persisted.containerId !== parentFolder._id) {
+                return { success: false, error: "The nested folder was written but Thunder Client could not verify its location. Reload Thunder Client before making further changes." };
+            }
+            return {
+                success: true,
+                folderId: folder._id,
+                folderName: folder.name,
+                collectionName,
+                path: buildFolderPath(collection.name, [...folders, folder], folder._id),
+            };
+        } catch (error) {
+            return { success: false, error: error instanceof Error ? error.message : "Unable to create the nested folder." };
+        }
     }
 
     async createCollection({
