@@ -1,4 +1,4 @@
-import { exec } from "child_process";
+import { exec, execFile } from "child_process";
 import { promisify } from "util";
 import * as fs from "fs";
 import * as path from "path";
@@ -6,12 +6,68 @@ import pkg from '../package.json' with { type: 'json' };
 const version = pkg.version;
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 const CLI_NOT_FOUND = "Thunder Client CLI not found. Install it with: npm install -g @thunderclient/cli";
 
 // a missing tc binary is reported differently by sh, zsh and cmd.exe
 function isCliMissing(message: string): boolean {
     return message.includes("ENOENT") || message.includes("command not found") || message.includes("not recognized");
+}
+
+const isWindows = process.platform === "win32";
+// same order cmd.exe tries them; npm installs the CLI as tc.cmd
+const CLI_NAMES = isWindows ? ["tc.exe", "tc.bat", "tc.cmd"] : ["tc"];
+
+function isCliFile(file: string): boolean {
+    try {
+        if (!fs.statSync(file).isFile()) return false;
+        if (!isWindows) fs.accessSync(file, fs.constants.X_OK);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+let cliPath: string | undefined;
+
+// SECURITY: the CLI is started by its full path, never the bare name `tc`. The CLI runs with cwd = projectDir,
+// and cmd.exe looks in the current folder before PATH, so a tc.cmd planted in a cloned project would run instead.
+function findCli(): string | undefined {
+    if (cliPath && isCliFile(cliPath)) return cliPath;
+    cliPath = undefined;
+
+    const dirs = (process.env.PATH || "").split(path.delimiter);
+    for (const entry of dirs) {
+        const dir = entry.replace(/^"|"$/g, "");
+        // empty and relative PATH entries point at the current folder, which is the project
+        if (!path.isAbsolute(dir)) continue;
+        for (const name of CLI_NAMES) {
+            const file = path.join(dir, name);
+            if (isCliFile(file)) {
+                cliPath = file;
+                return file;
+            }
+        }
+    }
+    return undefined;
+}
+
+async function runCli(args: string[], cwd: string, maxBuffer?: number): Promise<{ stdout: string; stderr: string }> {
+    const cli = findCli();
+    // reported like a missing binary, so callers answer with CLI_NOT_FOUND
+    if (!cli) throw new Error("spawn tc ENOENT");
+
+    const options = { cwd, ...(maxBuffer ? { maxBuffer } : {}) };
+    if (!isWindows) return execFileAsync(cli, args, options);
+
+    // stops cmd.exe searching the current folder for bare names, e.g. the `node` call inside the tc.cmd shim
+    const env = { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" };
+    const isBatchFile = /\.(cmd|bat)$/i.test(cli);
+    if (!isBatchFile) return execFileAsync(cli, args, { ...options, env });
+
+    // only cmd.exe can start a .cmd file; the args are flags and base64, so they need no quoting
+    return execAsync(`"${cli}" ${args.join(" ")}`, { ...options, env });
 }
 
 // aws/ntlm have no credential fields in the schema, so saving them would silently drop the keys
@@ -60,6 +116,11 @@ function redactQueryValues(url: unknown): unknown {
 export class ThunderClient {
     // error result for an unusable projectDir, undefined when it's fine
     private checkProjectDir(projectDir: string): { success: false; error: string } | undefined {
+        // SECURITY: reject UNC paths (\\server\share or //server/share) before any fs call. On Windows,
+        // touching a UNC path makes the OS authenticate to that host over SMB, leaking the user's NTLM hash.
+        if (/^[\\/]{2}/.test(projectDir)) {
+            return { success: false, error: `projectDir must be a local path, not a network path. Received: ${projectDir}` };
+        }
         if (!path.isAbsolute(projectDir)) {
             return { success: false, error: `projectDir must be an absolute path. Received: ${projectDir}` };
         }
@@ -69,9 +130,9 @@ export class ThunderClient {
         return undefined;
     }
 
-    private async execCommand(command: string, cwd: string, maxBuffer?: number): Promise<{ success: boolean; result?: string; error?: string }> {
+    private async execCommand(args: string[], cwd: string, maxBuffer?: number): Promise<{ success: boolean; result?: string; error?: string }> {
         try {
-            const { stdout, stderr } = await execAsync(command, { cwd, ...(maxBuffer ? { maxBuffer } : {}) });
+            const { stdout, stderr } = await runCli(args, cwd, maxBuffer);
             let succeeded = true;
             let errorMessage: string | undefined = stderr ? stderr.trim() : undefined;
             if ((stderr && stderr.trim()) || stdout?.trim().toLowerCase().includes("error")) {
@@ -93,8 +154,8 @@ export class ThunderClient {
     }
 
     // CLI calls are `tc --mcp <json>` (except tc --debug); base64 needs no shell quoting, so it passes through cmd.exe and sh unchanged
-    private mcpCommand(input: Record<string, any>): string {
-        return `tc --mcp ${Buffer.from(JSON.stringify(input)).toString("base64")}`;
+    private mcpArgs(input: Record<string, any>): string[] {
+        return ["--mcp", Buffer.from(JSON.stringify(input)).toString("base64")];
     }
 
     // runs a JSON command and returns the CLI's JSON result - the last JSON line it prints
@@ -102,7 +163,7 @@ export class ThunderClient {
         let stdout = "";
         let stderr = "";
         try {
-            ({ stdout, stderr } = await execAsync(this.mcpCommand(input), { cwd: projectDir }));
+            ({ stdout, stderr } = await runCli(this.mcpArgs(input), projectDir));
         } catch (e: any) {
             const msg: string = e?.message || "";
             if (isCliMissing(msg)) {
@@ -369,7 +430,7 @@ export class ThunderClient {
 
         const [cliResult, listResult, envResult] = await Promise.all([
             // setup info comes from the regular tc --debug text output, not a JSON command
-            this.execCommand("tc --debug", projectDir),
+            this.execCommand(["--debug"], projectDir),
             this.mcpCmd({ cmd: "list" }, projectDir),
             this.mcpCmd({ cmd: "list-env" }, projectDir),
         ]);
@@ -440,9 +501,9 @@ export class ThunderClient {
         if (dirError) return dirError;
 
         // the CLI uses the active env unless one is given
-        const cmd = this.mcpCommand({ cmd: "run-request", nameOrId, env });
+        const args = this.mcpArgs({ cmd: "run-request", nameOrId, env });
 
-        const result = await this.execCommand(cmd, projectDir, RUN_MAX_BUFFER);
+        const result = await this.execCommand(args, projectDir, RUN_MAX_BUFFER);
         const rejection = parseRunRejection(result.result ?? result.error);
         if (rejection) return rejection as { success: boolean; error?: string };
 
