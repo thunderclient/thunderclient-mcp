@@ -27,13 +27,19 @@ not supported by the available tools, inform the user and direct them to the Thu
 | getDetails | Retrieve full details of any item by ID |
 | listEnvironments | List environment names and active status |
 | createCollection | Create a new collection, optionally with a folder |
-| createFolder | Add a folder to a collection |
+| createFolder | Add a folder to a collection, at any depth |
 | createRequest | Import a request from a curl command |
 | updateRequest | Update name, URL, method, headers, body, auth, or tests |
 | updateCollectionSettings | Set collection or folder options, baseUrl, or rename |
 | runRequest | Execute a single request |
 | runCollection | Run a collection or folder |
 | deleteRequest | Delete a request from a collection or the Activity tab |
+
+## Choosing a Folder
+
+Folder fields accept a folder name, a folder ID, or an array of folder names from the collection
+root down, e.g. ["Tests", "Users"]. When several folders share a name, use the ID or the array.
+Check the returned path, target or savedTo to confirm which folder was used.
 
 ## URL and baseUrl Convention
 
