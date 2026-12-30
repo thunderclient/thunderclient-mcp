@@ -80,6 +80,9 @@ const postReqSchema = z.object({
 
 const docsDesc = "Documentation for this item. Array of markdown strings. Use the field name 'docs' — not 'notes' or 'description'. Example: ['## Create User', 'Creates a new user account.', '**Returns:** the created user id']";
 
+const folderRefSchema = z.union([z.string(), z.array(z.string().min(1)).min(1)]);
+const folderRefDesc = "Folder name, folder ID, or an array of folder names from the collection root down. Use the ID or array when several folders share the name. Examples: 'Users', ['Tests', 'Users'].";
+
 export const toolDefinitions = {
 
     thunder_debug: defineTool({
@@ -152,7 +155,7 @@ export const toolDefinitions = {
 
     thunder_create_folder: defineTool({
         name: "createFolder",
-        description: "Creates a folder inside an existing Thunder Client collection. Supports one level of nesting — provide parentFolderName to create a subfolder inside an existing top-level folder. Use listCollections to confirm collection and parent folder names before calling.",
+        description: "Creates a folder inside an existing Thunder Client collection. Folders can be nested to any depth — provide parentFolderName to create the folder inside an existing one. Create parent folders first. Returns the new folder's ID and full path. Use listCollections to confirm collection and parent folder names before calling.",
         schema: z.object({
             projectDir: z.string().min(1, "projectDir is required")
                 .describe(projectDirDesc),
@@ -160,8 +163,8 @@ export const toolDefinitions = {
                 .describe("Name of the collection to create the folder in. Must match an existing collection name (case-insensitive)."),
             folderName: z.string().min(1, "folderName is required")
                 .describe("Name of the new folder. Example: 'Users'"),
-            parentFolderName: z.string().optional()
-                .describe("Name of an existing top-level folder to nest the new folder inside. Omit to create a top-level folder. Example: 'Users' to create 'Users > Admin'."),
+            parentFolderName: folderRefSchema.optional()
+                .describe("Existing folder to create the new folder inside. Omit to create a top-level folder. " + folderRefDesc),
         }),
         handler: async (client, args) => client.createFolder({ ...args, projectDir: args.projectDir! }),
     }),
@@ -178,8 +181,8 @@ export const toolDefinitions = {
                 .describe("Display name for the request. Example: 'Create User'"),
             collection: z.string().optional()
                 .describe("Name of the collection to save the request into. If omitted, the request is saved to Activity only."),
-            folder: z.string().optional()
-                .describe("Name of the folder within the collection to save the request into. Requires collection to be set."),
+            folder: folderRefSchema.optional()
+                .describe("Folder within the collection to save the request into. Requires collection to be set. A name that does not exist is created as a top-level folder, and the reply has folderCreated: true. " + folderRefDesc),
             auth: authSchema.optional()
                 .describe("Authentication configuration. Omit if the Authorization header is already present in the curl command. " + authExamples),
             tests: testsSchema.optional()
@@ -255,8 +258,8 @@ export const toolDefinitions = {
                 .describe(projectDirDesc),
             collectionName: z.string().min(1, "collectionName is required")
                 .describe("Name of the collection to update. Must match an existing collection name."),
-            folderName: z.string().optional()
-                .describe("Name of the folder to update settings on. Omit to apply settings at the collection level."),
+            folderName: folderRefSchema.optional()
+                .describe("Folder to update settings on. Omit to apply settings at the collection level. " + folderRefDesc),
             newName: z.string().optional()
                 .describe("Renames the collection or folder. When folderName is provided, renames that folder; otherwise renames the collection. Can be used alone or combined with settings changes."),
             createIfNotExists: z.boolean().optional()
@@ -334,8 +337,8 @@ export const toolDefinitions = {
                 .describe(projectDirDesc),
             collectionName: z.string().min(1, "collectionName is required")
                 .describe("Name of the collection to run. Obtain the exact name from listCollections."),
-            folderName: z.string().optional()
-                .describe("Name of a folder within the collection to run. Omit to run all requests in the collection."),
+            folderName: folderRefSchema.optional()
+                .describe("Folder within the collection to run. Omit to run all requests in the collection. " + folderRefDesc),
             env: z.string().optional()
                 .describe("Environment name to use for this run. Omit to use the active environment automatically."),
             stopOnFail: z.boolean().optional()

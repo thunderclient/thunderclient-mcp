@@ -113,6 +113,9 @@ function redactQueryValues(url: unknown): unknown {
     return `${url.slice(0, q)}?${query}`;
 }
 
+// an existing folder: its name or id, or the folder names from the collection root down
+export type FolderRef = string | string[];
+
 export class ThunderClient {
     // error result for an unusable projectDir, undefined when it's fine
     private checkProjectDir(projectDir: string): { success: false; error: string } | undefined {
@@ -289,14 +292,13 @@ export class ThunderClient {
         projectDir: string;
         collectionName: string;
         folderName: string;
-        parentFolderName?: string;
+        parentFolderName?: FolderRef;
     }): Promise<{ success: boolean; error?: string; folderId?: string; folderName?: string; collectionName?: string; path?: string }> {
         const dirError = this.checkProjectDir(projectDir);
         if (dirError) return dirError;
         const result = await this.mcpCmd({ cmd: "create-folder", colName: collectionName, folderName, parentFolderName }, projectDir);
         if (result?.success) {
-            const folderPath = parentFolderName ? `${collectionName} > ${parentFolderName} > ${folderName}` : `${collectionName} > ${folderName}`;
-            return { ...result, collectionName, path: folderPath };
+            return { ...result, collectionName };
         }
         return result;
     }
@@ -327,7 +329,7 @@ export class ThunderClient {
     }: {
         projectDir: string;
         collectionName: string;
-        folderName?: string;
+        folderName?: FolderRef;
         newName?: string;
         createIfNotExists?: boolean;
         settings?: {
@@ -358,9 +360,8 @@ export class ThunderClient {
         if (authError) return { success: false, error: authError };
         const result = await this.mcpCmd({ cmd: "set-settings", colName: collectionName, folderName, newName, createIfNotExists, settings }, projectDir);
         if (result?.success) {
-            const target = folderName ? `${collectionName} > ${folderName}` : collectionName;
             const settingsApplied = settings ? Object.keys(settings).filter(k => (settings as any)[k] !== undefined) : [];
-            return { ...result, target, ...(newName && { renamed: true, newName }), ...(settingsApplied.length && { settingsApplied }) };
+            return { ...result, ...(newName && { renamed: true, newName }), ...(settingsApplied.length && { settingsApplied }) };
         }
         return result;
     }
@@ -378,18 +379,18 @@ export class ThunderClient {
     }: {
         projectDir: string;
         collectionName: string;
-        folderName?: string;
+        folderName?: FolderRef;
         env?: string;
         stopOnFail?: boolean;
         iterations?: number;
         delay?: number;
         concurrent?: number;
         report?: string[];
-    }): Promise<{ success: boolean; error?: string; report?: any; envUsed?: string; summary?: any }> {
+    }): Promise<{ success: boolean; error?: string; target?: string; report?: any; envUsed?: string; summary?: any }> {
         const dirError = this.checkProjectDir(projectDir);
         if (dirError) return dirError;
 
-        // the CLI resolves the folder by name and uses the active env unless one is given;
+        // the CLI resolves the folder and uses the active env unless one is given;
         // it returns the JSON report as its result; report files are saved only for the formats asked for
         const result = await this.mcpCmd({
             cmd: "run-collection",
@@ -414,6 +415,7 @@ export class ThunderClient {
             // report totals count iterations; a run passes when no iteration failed
             return {
                 success: (report.totalFailed ?? 0) === 0,
+                target: result.target,
                 report,
                 envUsed: report.environmentName || env,
                 // the CLI's summary: iterations, requests and tests counts
@@ -537,14 +539,14 @@ export class ThunderClient {
         curlInput: string;
         name?: string;
         collection?: string;
-        folder?: string;
+        folder?: FolderRef;
         projectDir: string;
         auth?: Record<string, any>;
         tests?: Record<string, any>[];
         preReq?: { inlineScripts?: string[] };
         postReq?: { inlineScripts?: string[] };
         docs?: string[];
-    }): Promise<{ success: boolean; error?: string; reqName?: string; savedTo?: string; reqId?: string; limitReached?: boolean; limit?: any; message?: string }> {
+    }): Promise<{ success: boolean; error?: string; reqName?: string; savedTo?: string; folderCreated?: boolean; reqId?: string; limitReached?: boolean; limit?: any; message?: string }> {
         const dirError = this.checkProjectDir(projectDir);
         if (dirError) return dirError;
         const authError = checkAuthType(auth);
